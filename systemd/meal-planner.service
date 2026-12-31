@@ -1,0 +1,13 @@
+[Unit]
+Description=Meal Planner (weekly meals and ingredients to order)
+
+[Service]
+Type=simple
+WorkingDirectory=%h/projects/meal-planner
+Environment=PORT=8094
+ExecStart=/usr/bin/node %h/projects/meal-planner/server.js
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

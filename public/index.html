@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Meal Planner</title>
+<meta name="theme-color" content="#1b3a8c">
+<link rel="icon" href="/favicon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body data-view="meals">
+<header>
+  <h1>Meal Planner</h1>
+  <nav class="tabs" aria-label="View">
+    <button type="button" data-tab="meals" aria-pressed="true">Meals</button>
+    <button type="button" data-tab="order" aria-pressed="false">To order <span id="count"></span></button>
+  </nav>
+</header>
+<main>
+  <section class="plan" aria-labelledby="week">
+    <div class="weekbar">
+      <button type="button" id="prev" aria-label="Previous week">←</button>
+      <h2 id="week"></h2>
+      <button type="button" id="next" aria-label="Next week">→</button>
+      <button type="button" id="now" hidden>This week</button>
+    </div>
+    <div class="heads" aria-hidden="true"><span></span><span>Breakfast</span><span>Lunch</span><span>Dinner</span></div>
+    <div id="days"></div>
+  </section>
+  <section class="slip" aria-labelledby="order-title">
+    <h2 id="order-title">To order</h2>
+    <form id="add" autocomplete="off">
+      <label class="name">Ingredient<input name="name" maxlength="100" required enterkeyhint="done"></label>
+      <label class="qty">Quantity<input name="qty" maxlength="40" placeholder="Optional" enterkeyhint="done"></label>
+      <button type="submit">Add</button>
+    </form>
+    <p id="empty" hidden>Nothing to order. Add the first ingredient above.</p>
+    <ul id="items"></ul>
+    <button type="button" id="clear" hidden></button>
+  </section>
+</main>
+<div id="toast" role="status" hidden><span></span><button type="button">Undo</button></div>
+<script src="/app.js" defer></script>
+</body>
+</html>
