@@ -92,10 +92,17 @@ $('#days').addEventListener('input', (e) => {
 });
 $('#days').addEventListener('focusout', (e) => { if (pending.has(e.target.dataset.key)) saveMeal(e.target.dataset.key); });
 
+// On a phone, start at today. In another week, start at Monday.
+function showDay() {
+  if (!matchMedia('(max-width: 640px)').matches) return;
+  if ($('.today')) $('.today').scrollIntoView(); else scrollTo(0, 0);
+}
+
 function go(start) {
   saveAll();
   week = start;
   drawWeek();
+  showDay();
   load();
 }
 $('#prev').onclick = () => go(plus(week, -7));
@@ -199,4 +206,4 @@ drawWeek();
 drawItems();
 load().then((ok) => { if (!ok) toast('No connection to the Pi. The plan did not load.'); });
 history.scrollRestoration = 'manual';
-if (matchMedia('(max-width: 640px)').matches) $('.today')?.scrollIntoView();
+showDay();
