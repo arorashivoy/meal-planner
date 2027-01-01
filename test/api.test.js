@@ -20,17 +20,39 @@ const state = async (week = '2026-12-28') => (await call('GET', `/api/state?week
 before(start);
 after(async () => { await stop(); fs.rmSync(dir, { recursive: true }); });
 
-test('saves a meal across the new year and keeps it after a restart', async () => {
-  await call('PUT', '/api/meal', { date: '2027-01-01', slot: 'dinner', text: ' पनीर\nRoti ' });
-  await stop(); await start();
-  const { meals } = await state();
-  assert.equal(Object.keys(meals).length, 7);
-  assert.equal(meals['2027-01-01'].dinner, 'पनीर\nRoti');
-  assert.deepEqual((await state('2027-01-04')).meals['2027-01-04'], {});
+const add = async (date, slot, name) => (await call('POST', '/api/dishes', { date, slot, name })).data;
+const names = async (date, slot) => ((await state()).meals[date][slot] || []).map((d) => d.name);
+
+test('changes the meals of the first version into dishes and keeps the shopping list', async () => {
+  await stop();
+  fs.writeFileSync(path.join(dir, 'planner.json'), JSON.stringify({ meals: { '2026-12-29': { lunch: 'Rajma, rice\n\n Salad ' } }, items: [{ id: 'a', name: 'Oil', qty: '', ordered: false }] }));
+  await start();
+  assert.deepEqual(await names('2026-12-29', 'lunch'), ['Rajma, rice', 'Salad']);
+  assert.equal((await state()).items[0].name, 'Oil');
+  assert.ok(fs.readdirSync(dir).some((f) => f.startsWith('planner.before-dishes-')));
+  await call('DELETE', '/api/items', { ids: ['a'] });
 });
-test('an empty text removes the meal', async () => {
-  await call('PUT', '/api/meal', { date: '2027-01-01', slot: 'dinner', text: '  ' });
-  assert.deepEqual((await state()).meals['2027-01-01'], {});
+test('keeps more than one dish in a meal after a restart', async () => {
+  await add('2027-01-01', 'dinner', ' पनीर '); await add('2027-01-01', 'dinner', 'Roti');
+  await stop(); await start();
+  assert.deepEqual(await names('2027-01-01', 'dinner'), ['पनीर', 'Roti']);
+  assert.equal(Object.keys((await state()).meals).length, 7);
+});
+test('swaps two dishes, moves a dish, renames and removes', async () => {
+  const a = await add('2026-12-28', 'lunch', 'Dal'), b = await add('2026-12-30', 'dinner', 'Pizza');
+  await add('2026-12-28', 'lunch', 'Rice');
+  await call('POST', '/api/swap', { id: a.id, withId: b.id });
+  assert.deepEqual([await names('2026-12-28', 'lunch'), await names('2026-12-30', 'dinner')], [['Pizza', 'Rice'], ['Dal']]);
+  await call('POST', '/api/swap', { id: a.id, date: '2026-12-28', slot: 'lunch', at: 1 });
+  assert.deepEqual([await names('2026-12-28', 'lunch'), await names('2026-12-30', 'dinner')], [['Pizza', 'Dal', 'Rice'], []]);
+  const rice = (await state()).meals['2026-12-28'].lunch[2];
+  await call('POST', '/api/swap', { id: b.id, withId: rice.id });
+  assert.deepEqual(await names('2026-12-28', 'lunch'), ['Rice', 'Dal', 'Pizza']);
+  await call('PATCH', '/api/dishes', { id: a.id, name: 'Dal fry' });
+  await call('DELETE', '/api/dishes', { id: b.id });
+  assert.deepEqual(await names('2026-12-28', 'lunch'), ['Rice', 'Dal fry']);
+  assert.equal((await call('POST', '/api/swap', { id: a.id, withId: b.id })).status, 404);
+  assert.deepEqual(await names('2026-12-28', 'lunch'), ['Rice', 'Dal fry']);
 });
 test('adds, ticks and removes ingredients', async () => {
   const a = (await call('POST', '/api/items', { name: 'Milk', qty: '2 l' })).data;
@@ -43,8 +65,8 @@ test('adds, ticks and removes ingredients', async () => {
 });
 test('rejects bad input', async () => {
   assert.equal((await call('POST', '/api/items', { name: ' ' })).status, 400);
-  assert.equal((await call('PUT', '/api/meal', { date: '2026-02-30', slot: 'lunch', text: 'x' })).status, 400);
-  assert.equal((await call('PUT', '/api/meal', { date: '2026-02-20', slot: '__proto__', text: 'x' })).status, 400);
+  assert.equal((await call('POST', '/api/dishes', { date: '2026-02-30', slot: 'lunch', name: 'x' })).status, 400);
+  assert.equal((await call('POST', '/api/dishes', { date: '2026-02-20', slot: '__proto__', name: 'x' })).status, 400);
   assert.equal((await call('POST', '/api/items', { name: 'x' }, 'text/plain')).status, 415);
   assert.equal((await call('GET', '/server.js')).status, 404);
   assert.equal((await fetch(base + '/%2e%2e/server.js')).status, 404);

@@ -1,4 +1,4 @@
-// Meal Planner: the meals of each week and the list of ingredients to order.
+// Meal Planner: the timetable of dishes for each week, and a separate shopping list.
 // No dependencies. Run: node server.js
 const http = require('node:http');
 const fs = require('node:fs');
@@ -10,6 +10,7 @@ const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const FILE = path.join(DATA, 'planner.json');
 const PUBLIC = path.join(__dirname, 'public');
 const SLOTS = ['breakfast', 'lunch', 'dinner'];
+const MAX_DISHES = 20;
 
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -18,6 +19,15 @@ class HttpError extends Error {
 fs.mkdirSync(DATA, { recursive: true });
 // If the file is not valid JSON, the server stops here. It must not replace the file with an empty one.
 let db = fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, 'utf8')) : { meals: {}, items: [] };
+
+// The first version kept one text for each meal. Make each line of that text one dish.
+if (Object.values(db.meals).some((day) => Object.values(day).some((v) => typeof v === 'string'))) {
+  fs.copyFileSync(FILE, path.join(DATA, `planner.before-dishes-${Date.now()}.json`));
+  for (const day of Object.values(db.meals)) for (const slot of Object.keys(day)) {
+    if (typeof day[slot] === 'string') day[slot] = day[slot].split('\n').map((t) => cleanLine(t, 100)).filter(Boolean).map((name) => ({ id: newId(), name }));
+  }
+  save(db);
+}
 
 // Write a copy, sync it to the card, then rename it. A power cut leaves the old file or the new file, not a part of one.
 function save(next) {
@@ -35,7 +45,8 @@ function cleanDate(value) {
   return text;
 }
 
-const cleanLine = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+function cleanLine(value, max) { return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max); }
+function newId() { return crypto.randomBytes(6).toString('hex'); }
 
 function weekOf(start) {
   const first = Date.parse(cleanDate(start) + 'T00:00:00Z');
@@ -47,22 +58,83 @@ function weekOf(start) {
   return meals;
 }
 
-function setMeal({ date, slot, text }) {
+// ---------- Dishes ----------
+// Each change is made on a copy, so a failed save does not change the data in memory.
+function cleanSlot(date, slot) {
   const day = cleanDate(date);
   if (!SLOTS.includes(slot)) throw new HttpError(400, 'The meal is not valid.');
-  const entry = { ...db.meals[day] };
-  const value = String(text ?? '').trim().slice(0, 500);
-  if (value) entry[slot] = value; else delete entry[slot];
-  const meals = { ...db.meals, [day]: entry };
-  if (!Object.keys(entry).length) delete meals[day];
-  save({ ...db, meals });
-  return { text: value };
+  return [day, slot];
 }
 
+function findDish(meals, id) {
+  for (const [date, day] of Object.entries(meals)) for (const slot of SLOTS) {
+    const at = (day[slot] || []).findIndex((d) => d.id === id);
+    if (at >= 0) return { date, slot, at, list: day[slot], dish: day[slot][at] };
+  }
+  throw new HttpError(404, 'This dish is not on the timetable now.');
+}
+
+function insert(meals, date, slot, dish, at) {
+  const list = ((meals[date] ||= {})[slot] ||= []);
+  if (list.length >= MAX_DISHES) throw new HttpError(400, `A meal can have ${MAX_DISHES} dishes at most.`);
+  list.splice(Number.isInteger(at) && at >= 0 ? at : list.length, 0, dish);
+}
+
+function saveMeals(meals) {
+  for (const [date, day] of Object.entries(meals)) {
+    for (const slot of Object.keys(day)) if (!day[slot].length) delete day[slot];
+    if (!Object.keys(day).length) delete meals[date];
+  }
+  save({ ...db, meals });
+}
+
+function cleanName(value) {
+  const name = cleanLine(value, 100);
+  if (!name) throw new HttpError(400, 'Type the name of the dish.');
+  return name;
+}
+
+function addDish({ date, slot, name, at }) {
+  const meals = structuredClone(db.meals), dish = { id: newId(), name: cleanName(name) };
+  insert(meals, ...cleanSlot(date, slot), dish, at);
+  saveMeals(meals);
+  return dish;
+}
+
+function renameDish({ id, name }) {
+  const meals = structuredClone(db.meals);
+  findDish(meals, id).dish.name = cleanName(name);
+  saveMeals(meals);
+  return {};
+}
+
+function removeDish({ id }) {
+  const meals = structuredClone(db.meals), { list, at } = findDish(meals, id);
+  list.splice(at, 1);
+  saveMeals(meals);
+  return {};
+}
+
+// With `withId`, two dishes change places. Without it, the dish moves to the meal in `date` and `slot`.
+function swapDish({ id, withId, date, slot, at }) {
+  const meals = structuredClone(db.meals), a = findDish(meals, id);
+  if (withId !== undefined) {
+    const b = findDish(meals, withId);
+    [a.list[a.at], b.list[b.at]] = [b.dish, a.dish];
+  } else {
+    const target = cleanSlot(date, slot);
+    a.list.splice(a.at, 1);
+    insert(meals, ...target, a.dish, at);
+  }
+  saveMeals(meals);
+  return {};
+}
+
+// ---------- Shopping list ----------
 function addItem({ name, qty, ordered }) {
-  const item = { id: crypto.randomBytes(6).toString('hex'), name: cleanLine(name, 100), qty: cleanLine(qty, 40), ordered: ordered === true };
+  const item = { id: newId(), name: cleanLine(name, 100), qty: cleanLine(qty, 40), ordered: ordered === true };
   if (!item.name) throw new HttpError(400, 'Type the name of the ingredient.');
-  if (db.items.length >= 500) throw new HttpError(400, 'The list is full. Remove the ordered items first.');
+  if (db.items.length >= 500) throw new HttpError(400, 'The list is full. Remove the bought items first.');
   save({ ...db, items: [...db.items, item] });
   return item;
 }
@@ -97,7 +169,10 @@ async function readJson(req) {
   return body;
 }
 
-const ROUTES = { 'PUT /api/meal': setMeal, 'POST /api/items': addItem, 'PATCH /api/items': editItem, 'DELETE /api/items': removeItems };
+const ROUTES = { 
+  'POST /api/dishes': addDish, 'PATCH /api/dishes': renameDish, 'DELETE /api/dishes': removeDish, 'POST /api/swap': swapDish,
+  'POST /api/items': addItem, 'PATCH /api/items': editItem, 'DELETE /api/items': removeItems,
+};
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 const files = new Map([['/', 'index.html']]);
 for (const name of fs.readdirSync(PUBLIC, { recursive: true })) if (TYPES[path.extname(name)]) files.set('/' + name, name);

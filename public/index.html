@@ -4,43 +4,56 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Meal Planner</title>
-<meta name="theme-color" content="#1b3a8c">
+<meta name="theme-color" content="#f1f4f1">
 <link rel="icon" href="/favicon.svg">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/app.webmanifest">
+<link rel="preload" href="/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body data-view="meals">
 <header>
   <h1>Meal Planner</h1>
   <nav class="tabs" aria-label="View">
-    <button type="button" data-tab="meals" aria-pressed="true">Meals</button>
-    <button type="button" data-tab="order" aria-pressed="false">To order <span id="count"></span></button>
+    <button type="button" data-tab="meals" aria-pressed="true">Timetable</button>
+    <button type="button" data-tab="shop" aria-pressed="false">Shopping list <span id="count"></span></button>
   </nav>
 </header>
 <main>
   <section class="plan" aria-labelledby="week">
-    <div class="weekbar">
-      <button type="button" id="prev" aria-label="Previous week">←</button>
+    <div class="bar">
+      <button type="button" class="icon" id="prev" aria-label="Previous week">‹</button>
       <h2 id="week"></h2>
-      <button type="button" id="next" aria-label="Next week">→</button>
+      <button type="button" class="icon" id="next" aria-label="Next week">›</button>
       <button type="button" id="now" hidden>This week</button>
+      <button type="button" id="swap">Swap dishes</button>
     </div>
-    <div class="heads" aria-hidden="true"><span></span><span>Breakfast</span><span>Lunch</span><span>Dinner</span></div>
-    <div id="days"></div>
+    <div id="swapbar" hidden><p id="swaptext" role="status"></p><button type="button" id="cancel">Cancel</button></div>
+    <div id="chart" role="region" aria-label="Timetable of the week" tabindex="0"><table><thead></thead><tbody></tbody></table></div>
   </section>
-  <section class="slip" aria-labelledby="order-title">
-    <h2 id="order-title">To order</h2>
+  <section class="shop" aria-labelledby="shop-title">
+    <h2 id="shop-title">Shopping list</h2>
     <form id="add" autocomplete="off">
-      <label class="name">Ingredient<input name="name" maxlength="100" required enterkeyhint="done"></label>
-      <label class="qty">Quantity<input name="qty" maxlength="40" placeholder="Optional" enterkeyhint="done"></label>
-      <button type="submit">Add</button>
+      <label>Ingredient<input name="name" maxlength="100" required enterkeyhint="done"></label>
+      <label>Quantity<input name="qty" maxlength="40" placeholder="Optional" enterkeyhint="done"></label>
+      <button type="submit" class="main">Add</button>
     </form>
-    <p id="empty" hidden>Nothing to order. Add the first ingredient above.</p>
+    <p id="empty" hidden>Nothing to buy. Add the first ingredient above.</p>
     <ul id="items"></ul>
     <button type="button" id="clear" hidden></button>
   </section>
 </main>
+<dialog id="sheet" closedby="any" aria-labelledby="sheet-title">
+  <div class="inner">
+    <div class="top"><div><h2 id="sheet-title" tabindex="-1"></h2><p id="sheet-day"></p></div><button type="button" id="done">Done</button></div>
+    <ul id="dishes"></ul>
+    <p id="none">No dishes yet.</p>
+    <form id="new" autocomplete="off">
+      <label>Add a dish<input name="name" maxlength="100" enterkeyhint="done"></label>
+      <button type="submit" class="main">Add</button>
+    </form>
+  </div>
+</dialog>
 <div id="toast" role="status" hidden><span></span><button type="button">Undo</button></div>
 <script src="/app.js" defer></script>
 </body>

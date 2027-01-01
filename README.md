@@ -2,10 +2,12 @@
 
 A small web app for the home. It has two parts:
 
-- **Meals:** breakfast, lunch and dinner for each day of a week. Click a field and type. The app saves by itself.
-- **To order:** a list of ingredients that you add by hand. Tick an ingredient when you order it.
+- **Timetable** (the first view): a chart with the 7 days across and breakfast, lunch and dinner down. Each meal can have up to 20 dishes. Tap a meal to add, rename or remove dishes.
+- **Shopping list:** ingredients that you add by hand. Tick an ingredient when you buy it. The list has no connection to the timetable.
 
-The layout is made for a phone first. A wide screen shows the meals and the list side by side.
+To swap, press "Swap dishes" and tap two dishes. They change places. To move one dish, tap it and then "Move here" in another meal. You can change the week between the two taps.
+
+The layout is made for a phone first. On a phone, the chart scrolls to the side and starts at today.
 
 The app needs only Node.js. It has no dependencies. An open page reads the data again every 10 seconds.
 
