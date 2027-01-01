@@ -69,8 +69,20 @@ test('the page gives each file an address with the hash of its content', async (
   for (const name of ['app.js', 'style.css', 'app.webmanifest', 'favicon.svg', 'apple-touch-icon.png']) {
     const hash = require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(__dirname, '../public', name))).digest('hex').slice(0, 10);
     assert.ok(html.includes(`"/${name}?v=${hash}"`), name);
-    assert.equal((await fetch(`${base}/${name}?v=${hash}`)).status, 200);
+    const file = await fetch(`${base}/${name}?v=${hash}`);
+    assert.equal(file.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    assert.deepEqual(Buffer.from(await file.arrayBuffer()), fs.readFileSync(path.join(__dirname, '../public', name)));
+    assert.equal((await fetch(`${base}/${name}?v=old`)).headers.get('cache-control'), 'no-cache');
   }
+});
+test('sends the data only when it changed', async () => {
+  const first = await state(), ask = async (since) => (await call('GET', `/api/state?week=2026-12-28&since=${since}`)).data;
+  assert.deepEqual(await ask(first.rev), { rev: first.rev, same: true });
+  await add('2026-12-29', 'dinner', 'Soup');
+  const next = await ask(first.rev);
+  assert.ok(next.meals['2026-12-29'].dinner.some((d) => d.name === 'Soup'));
+  await stop(); await start();
+  assert.ok((await ask(next.rev)).meals, 'a restart sends the data again');
 });
 test('rejects bad input', async () => {
   assert.equal((await call('POST', '/api/items', { name: ' ' })).status, 400);

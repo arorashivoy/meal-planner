@@ -6,6 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const net = require('node:net');
 const os = require('node:os');
+const zlib = require('node:zlib');
 
 const PORT = Number(process.env.PORT) || 8094;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
@@ -21,6 +22,11 @@ class HttpError extends Error {
 fs.mkdirSync(DATA, { recursive: true });
 // If the file is not valid JSON, the server stops here. It must not replace the file with an empty one.
 let db = fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, 'utf8')) : { meals: {}, items: [] };
+
+// The number of the data. It changes at each save and at each start of the server.
+const BOOT = crypto.randomBytes(4).toString('hex');
+let saves = 0;
+const rev = () => `${BOOT}-${saves}`;
 
 // The first version kept one text for each meal. Make each line of that text one dish.
 if (Object.values(db.meals).some((day) => Object.values(day).some((v) => typeof v === 'string'))) {
@@ -38,6 +44,7 @@ function save(next) {
   try { fs.writeFileSync(fd, JSON.stringify(next, null, 2)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   fs.renameSync(tmp, FILE);
   db = next;
+  saves++;
 }
 
 function cleanDate(value) {
@@ -162,18 +169,16 @@ const PUBLIC_HOST = (process.env.PUBLIC_HOST || '').toLowerCase();
 const CF_TEAM = process.env.CF_ACCESS_TEAM || ''; // for example team.cloudflareaccess.com
 const CF_AUD = process.env.CF_ACCESS_AUD || '';
 const CERTS = process.env.CF_ACCESS_CERTS || `https://${CF_TEAM}/cdn-cgi/access/certs`; // a test can change this
-let keys = [], keysAt = 0;
+let keys = new Map(), keysAt = 0;
 
 async function accessKey(kid) {
-  let key = keys.find((k) => k.kid === kid);
-  if (!key && Date.now() - keysAt > 30_000) { // Cloudflare changes its keys from time to time
+  if (!keys.has(kid) && Date.now() - keysAt > 30_000) { // Cloudflare changes its keys from time to time
     keysAt = Date.now();
     const res = await fetch(CERTS, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error(`The Access keys returned HTTP ${res.status}`);
-    keys = (await res.json()).keys;
-    key = keys.find((k) => k.kid === kid);
+    keys = new Map((await res.json()).keys.map((jwk) => [jwk.kid, crypto.createPublicKey({ key: jwk, format: 'jwk' })]));
   }
-  return key;
+  return keys.get(kid);
 }
 
 async function accessOk(token) {
@@ -183,9 +188,8 @@ async function accessOk(token) {
     const read = (part) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
     const { alg, kid } = read(head), claims = read(body), now = Date.now() / 1000;
     if (extra !== undefined || alg !== 'RS256' || typeof kid !== 'string') return false;
-    const jwk = await accessKey(kid);
-    if (!jwk) return false;
-    const key = crypto.createPublicKey({ key: jwk, format: 'jwk' });
+    const key = await accessKey(kid);
+    if (!key) return false;
     return crypto.verify('RSA-SHA256', Buffer.from(`${head}.${body}`), key, Buffer.from(signature, 'base64url'))
       && claims.iss === `https://${CF_TEAM}` && [].concat(claims.aud).includes(CF_AUD)
       && claims.exp > now && !(claims.nbf > now + 60);
@@ -225,18 +229,39 @@ const ROUTES = {
   'POST /api/items': addItem, 'PATCH /api/items': editItem, 'DELETE /api/items': removeItems,
 };
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
-const files = new Map([['/', 'index.html']]);
-for (const name of fs.readdirSync(PUBLIC, { recursive: true })) if (TYPES[path.extname(name)]) files.set('/' + name, name);
 
+// The server reads each file one time, at the start, and keeps it in memory with a small (gzip) copy of each text.
+// After a change in `public`, restart the server.
+const files = new Map();
+function keep(url, name, body) {
+  const gzip = /\.(woff2|png)$/.test(name) ? null : zlib.gzipSync(body, { level: 9 });
+  files.set(url, { body, gzip, type: TYPES[path.extname(name)], hash: crypto.createHash('sha256').update(body).digest('hex').slice(0, 10), font: name.endsWith('.woff2') });
+}
+for (const name of fs.readdirSync(PUBLIC, { recursive: true })) {
+  if (TYPES[path.extname(name)] && name !== 'index.html') keep('/' + name, name, fs.readFileSync(path.join(PUBLIC, name)));
+}
 // Cloudflare and browsers can keep an old app.js or style.css for hours. The page asks for each file with a part of
 // its hash (`/app.js?v=1a2b3c4d5e`). A changed file gets a new address, so a normal refresh always shows the new version.
-function page() {
-  const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
-  return html.replace(/(href|src)="(\/[\w.-]+)"/g, (all, attribute, url) => {
-    if (!files.has(url)) return all;
-    const hash = crypto.createHash('sha256').update(fs.readFileSync(path.join(PUBLIC, files.get(url)))).digest('hex').slice(0, 10);
-    return `${attribute}="${url}?v=${hash}"`;
-  });
+keep('/', 'index.html', Buffer.from(fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8')
+  .replace(/(href|src)="(\/[\w.-]+)"/g, (all, attribute, url) => (files.has(url) ? `${attribute}="${url}?v=${files.get(url).hash}"` : all))));
+
+function sendFile(req, res, url, file) {
+  // An address with the correct hash never changes its content, so a browser can keep the file for a year.
+  const cache = url.pathname === '/' ? 'no-store' : url.searchParams.get('v') === file.hash ? 'public, max-age=31536000, immutable' : file.font ? 'public, max-age=2592000' : 'no-cache';
+  const headers = { 'Content-Type': file.type, 'Cache-Control': cache, 'X-Content-Type-Options': 'nosniff' };
+  if (file.gzip) headers.Vary = 'Accept-Encoding';
+  const small = file.gzip && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+  if (small) headers['Content-Encoding'] = 'gzip';
+  const body = small ? file.gzip : file.body;
+  headers['Content-Length'] = body.length;
+  res.writeHead(200, headers);
+  res.end(body);
+}
+
+// The page sends the number of the data that it has. If nothing changed, the answer has only that number.
+function state(query) {
+  const now = rev();
+  return query.get('since') === now ? { rev: now, same: true } : { rev: now, meals: weekOf(query.get('week')), items: db.items };
 }
 
 const server = http.createServer(async (req, res) => {
@@ -244,13 +269,9 @@ const server = http.createServer(async (req, res) => {
     await guard(req);
     const url = new URL(req.url, 'http://local');
     const file = req.method === 'GET' && files.get(url.pathname);
-    if (file) {
-      const body = file === 'index.html' ? page() : fs.readFileSync(path.join(PUBLIC, file));
-      res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)], 'Cache-Control': file.endsWith('.woff2') ? 'public, max-age=2592000' : file === 'index.html' ? 'no-store' : 'no-cache', 'X-Content-Type-Options': 'nosniff' });
-      return res.end(body);
-    }
+    if (file) return sendFile(req, res, url, file);
     let result;
-    if (req.method === 'GET' && url.pathname === '/api/state') result = { meals: weekOf(url.searchParams.get('week')), items: db.items };
+    if (req.method === 'GET' && url.pathname === '/api/state') result = state(url.searchParams);
     else {
       const handler = ROUTES[`${req.method} ${url.pathname}`];
       if (!handler) throw new HttpError(404, 'Not found.');

@@ -9,7 +9,8 @@ To swap, press "Swap dishes" and tap two dishes. They change places. To move one
 
 The app has a light and a dark theme. It follows the setting of the device. The layout is made for a phone first. On a phone, the three meals fit across the screen, and the page scrolls down to today.
 
-The app needs only Node.js. It has no dependencies. An open page reads the data again every 10 seconds.
+The app needs only Node.js. It has no dependencies. An open page asks for new data every 30 seconds, and a hidden page does not ask.
+The server keeps the files of `public` in memory. After a change there, restart the server.
 
 ## Run
 

@@ -10,6 +10,7 @@ const fmt = (d, o) => d.toLocaleDateString('en-GB', o);
 let week = monday(new Date());
 let meals = {};    // date -> { breakfast: [{ id, name }], ... }, for the week on the screen
 let items = [];
+let rev = '';      // the number of the data on the screen, from the server
 let changes = 0;   // counts local changes, so an old answer does not replace newer data
 
 async function api(method, path, body) {
@@ -91,6 +92,7 @@ function showDay() {
 function go(start) {
   week = start;
   meals = {};
+  rev = '';
   drawWeek();
   showDay();
   load();
@@ -270,10 +272,12 @@ $('#add').addEventListener('submit', async (e) => {
 
 // ---------- Load and sync ----------
 async function load() {
-  const start = iso(week), before = changes;
+  const start = iso(week), before = changes, since = rev;
   let state;
-  try { state = await api('GET', `/api/state?week=${start}`); } catch { return false; }
+  try { state = await api('GET', `/api/state?week=${start}&since=${since}`); } catch { return false; }
   if (start !== iso(week) || before !== changes) return false;
+  if (state.same) return since === rev; // nothing changed on the server
+  rev = state.rev;
   if (JSON.stringify(meals) !== JSON.stringify(state.meals)) {
     const first = !Object.keys(meals).length; // the dishes make the rows taller, so find today again
     meals = state.meals;
@@ -292,7 +296,8 @@ for (const tab of document.querySelectorAll('[data-tab]')) tab.onclick = () => {
   scrollTo(0, 0);
 };
 
-// Another person can change the plan, so the open page reads it again every 10 seconds.
+// Another person can change the plan, so the open page reads it again every 30 seconds.
+// It also reads it at once when a person comes back to the page. A hidden page does not ask.
 let shownDay = iso(new Date());
 function sync() {
   if (document.hidden) return;
@@ -303,7 +308,7 @@ function sync() {
   }
   load();
 }
-setInterval(sync, 10_000);
+setInterval(sync, 30_000);
 document.addEventListener('visibilitychange', sync);
 
 drawWeek();

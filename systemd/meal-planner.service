@@ -5,7 +5,8 @@ Description=Meal Planner (weekly meals and ingredients to order)
 Type=simple
 WorkingDirectory=%h/projects/meal-planner
 Environment=PORT=8094
-ExecStart=/usr/bin/node %h/projects/meal-planner/server.js
+# The options keep the memory of Node.js small. The app is too small to need more.
+ExecStart=/usr/bin/node --max-semi-space-size=1 --v8-pool-size=1 --max-old-space-size=64 %h/projects/meal-planner/server.js
 Restart=on-failure
 RestartSec=5
 
