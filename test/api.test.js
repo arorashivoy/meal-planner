@@ -63,6 +63,15 @@ test('adds, ticks and removes ingredients', async () => {
   assert.deepEqual((await state()).items.map((i) => i.id), [b.id]);
   assert.equal((await call('PATCH', '/api/items', { id: a.id, ordered: true })).status, 404);
 });
+test('the page gives each file an address with the hash of its content', async () => {
+  const res = await fetch(base + '/'), html = await res.text();
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  for (const name of ['app.js', 'style.css', 'app.webmanifest', 'favicon.svg', 'apple-touch-icon.png']) {
+    const hash = require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(__dirname, '../public', name))).digest('hex').slice(0, 10);
+    assert.ok(html.includes(`"/${name}?v=${hash}"`), name);
+    assert.equal((await fetch(`${base}/${name}?v=${hash}`)).status, 200);
+  }
+});
 test('rejects bad input', async () => {
   assert.equal((await call('POST', '/api/items', { name: ' ' })).status, 400);
   assert.equal((await call('POST', '/api/dishes', { date: '2026-02-30', slot: 'lunch', name: 'x' })).status, 400);

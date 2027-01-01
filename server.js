@@ -228,14 +228,25 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=
 const files = new Map([['/', 'index.html']]);
 for (const name of fs.readdirSync(PUBLIC, { recursive: true })) if (TYPES[path.extname(name)]) files.set('/' + name, name);
 
+// Cloudflare and browsers can keep an old app.js or style.css for hours. The page asks for each file with a part of
+// its hash (`/app.js?v=1a2b3c4d5e`). A changed file gets a new address, so a normal refresh always shows the new version.
+function page() {
+  const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
+  return html.replace(/(href|src)="(\/[\w.-]+)"/g, (all, attribute, url) => {
+    if (!files.has(url)) return all;
+    const hash = crypto.createHash('sha256').update(fs.readFileSync(path.join(PUBLIC, files.get(url)))).digest('hex').slice(0, 10);
+    return `${attribute}="${url}?v=${hash}"`;
+  });
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     await guard(req);
     const url = new URL(req.url, 'http://local');
     const file = req.method === 'GET' && files.get(url.pathname);
     if (file) {
-      const body = fs.readFileSync(path.join(PUBLIC, file));
-      res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)], 'Cache-Control': file.endsWith('.woff2') ? 'public, max-age=2592000' : 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+      const body = file === 'index.html' ? page() : fs.readFileSync(path.join(PUBLIC, file));
+      res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)], 'Cache-Control': file.endsWith('.woff2') ? 'public, max-age=2592000' : file === 'index.html' ? 'no-store' : 'no-cache', 'X-Content-Type-Options': 'nosniff' });
       return res.end(body);
     }
     let result;
