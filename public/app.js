@@ -50,16 +50,13 @@ function drawWeek() {
   const focus = document.activeElement?.closest?.('#chart') && document.activeElement.dataset;
   $('#week').textContent = `${fmt(week, { day: 'numeric', month: 'short' })} to ${fmt(days[6], { day: 'numeric', month: 'short' })}`;
   $('#now').hidden = iso(week) === iso(monday(new Date()));
-  $('#chart thead').replaceChildren(el('tr', {}, el('td'), ...days.map((d) => {
-    const th = el('th', { scope: 'col', className: iso(d) === today ? 'today' : '' }, fmt(d, { weekday: 'short' }), el('b', { textContent: d.getDate() }));
-    if (iso(d) === today) th.setAttribute('aria-current', 'date');
-    return th;
-  })));
-  $('#chart tbody').replaceChildren(...SLOTS.map((slot) => el('tr', { className: slot },
-    el('th', { scope: 'row' }, el('span', { textContent: title(slot) })),
-    ...days.map((d) => {
-      const date = iso(d), key = `${date} ${slot}`, where = `${title(slot)}, ${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}`;
-      const cell = el('td', { className: date === today ? 'today' : '' }, ...dishesOf(date, slot).map((dish) => {
+  $('#chart thead').replaceChildren(el('tr', {}, el('td'), ...SLOTS.map((slot) => el('th', { scope: 'col', className: slot, textContent: title(slot) }))));
+  $('#chart tbody').replaceChildren(...days.map((d) => {
+    const date = iso(d), head = el('th', { scope: 'row' }, fmt(d, { weekday: 'short' }), el('b', { textContent: d.getDate() }));
+    if (date === today) head.setAttribute('aria-current', 'date');
+    return el('tr', { className: date === today ? 'today' : '' }, head, ...SLOTS.map((slot) => {
+      const key = `${date} ${slot}`, where = `${title(slot)}, ${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}`;
+      const cell = el('td', {}, ...dishesOf(date, slot).map((dish) => {
         const button = el('button', { type: 'button', className: 'dish', textContent: dish.name });
         button.dataset.dish = dish.id;
         if (swap) button.setAttribute('aria-pressed', swap.dish?.id === dish.id);
@@ -72,7 +69,8 @@ function drawWeek() {
       cell.dataset.cell = key;
       cell.append(add);
       return cell;
-    }))));
+    }));
+  }));
   if (focus?.dish) $(`[data-dish="${focus.dish}"]`)?.focus();
   if (focus?.add) $(`[data-add="${focus.add}"]`)?.focus();
 }
@@ -84,10 +82,10 @@ $('#chart tbody').addEventListener('click', (e) => {
   if (swap) pickSwap(date, slot, id); else openSheet(date, slot);
 });
 
-// On a narrow screen, put today at the left edge. In another week, start at Monday.
+// If today is below the edge of the screen, scroll to it. In another week, start at Monday.
 function showDay() {
-  const box = $('#chart'), day = box.querySelector('thead .today');
-  box.scrollLeft = day ? day.offsetLeft - box.querySelector('tbody th').offsetWidth : 0;
+  const day = $('#chart tbody .today');
+  if (day) day.scrollIntoView({ block: 'nearest' }); else scrollTo(0, 0);
 }
 
 function go(start) {
@@ -106,6 +104,7 @@ let swap = null; // null, or { dish, date, slot, at }. `dish` is empty until the
 
 function setSwap(next) {
   swap = next;
+  if (swap) $('#toast').hidden = true;
   document.body.classList.toggle('swapping', Boolean(swap));
   $('#swap').hidden = Boolean(swap);
   $('#swapbar').hidden = !swap;
@@ -275,7 +274,12 @@ async function load() {
   let state;
   try { state = await api('GET', `/api/state?week=${start}`); } catch { return false; }
   if (start !== iso(week) || before !== changes) return false;
-  if (JSON.stringify(meals) !== JSON.stringify(state.meals)) { meals = state.meals; drawWeek(); }
+  if (JSON.stringify(meals) !== JSON.stringify(state.meals)) {
+    const first = !Object.keys(meals).length; // the dishes make the rows taller, so find today again
+    meals = state.meals;
+    drawWeek();
+    if (first) showDay();
+  }
   drawSheet();
   if (JSON.stringify(items) !== JSON.stringify(state.items)) { items = state.items; drawItems(); }
   return true;
