@@ -17,7 +17,17 @@ The app needs only Node.js. It has no dependencies. An open page reads the data 
 
 Open `http://localhost:8094`. `PORT` changes the port and `DATA_DIR` changes the data folder.
 
-The app has no login. All devices on the home network can read and change the plan. Do not make it public without a login in front of it.
+The app has no login. All devices on the home network can read and change the plan.
+
+To open the app from outside the home, put it behind a Cloudflare Tunnel and a Cloudflare Access application. The server checks the Access token again. Set these variables:
+
+| Variable | Value |
+| --- | --- |
+| `PUBLIC_HOST` | the public name, for example `meals.example.com` |
+| `CF_ACCESS_TEAM` | the team domain, for example `team.cloudflareaccess.com` |
+| `CF_ACCESS_AUD` | the AUD tag of the Access application |
+
+If a variable is not set or is wrong, the public name gives 403. Put the values in a drop-in file (`systemctl --user edit meal-planner`), not in this repository.
 
 ## Service
 

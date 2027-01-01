@@ -4,6 +4,8 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const net = require('node:net');
+const os = require('node:os');
 
 const PORT = Number(process.env.PORT) || 8094;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
@@ -153,6 +155,55 @@ function removeItems({ ids }) {
   return {};
 }
 
+// ---------- Who may connect ----------
+// The app has no login. Requests for the public name must carry a valid token of the Cloudflare Access application.
+// If a setting is missing or the token is not valid, the answer is 403.
+const PUBLIC_HOST = (process.env.PUBLIC_HOST || '').toLowerCase();
+const CF_TEAM = process.env.CF_ACCESS_TEAM || ''; // for example team.cloudflareaccess.com
+const CF_AUD = process.env.CF_ACCESS_AUD || '';
+const CERTS = process.env.CF_ACCESS_CERTS || `https://${CF_TEAM}/cdn-cgi/access/certs`; // a test can change this
+let keys = [], keysAt = 0;
+
+async function accessKey(kid) {
+  let key = keys.find((k) => k.kid === kid);
+  if (!key && Date.now() - keysAt > 30_000) { // Cloudflare changes its keys from time to time
+    keysAt = Date.now();
+    const res = await fetch(CERTS, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error(`The Access keys returned HTTP ${res.status}`);
+    keys = (await res.json()).keys;
+    key = keys.find((k) => k.kid === kid);
+  }
+  return key;
+}
+
+async function accessOk(token) {
+  if (!token || !CF_TEAM || !CF_AUD) return false;
+  try {
+    const [head, body, signature, extra] = token.split('.');
+    const read = (part) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
+    const { alg, kid } = read(head), claims = read(body), now = Date.now() / 1000;
+    if (extra !== undefined || alg !== 'RS256' || typeof kid !== 'string') return false;
+    const jwk = await accessKey(kid);
+    if (!jwk) return false;
+    const key = crypto.createPublicKey({ key: jwk, format: 'jwk' });
+    return crypto.verify('RSA-SHA256', Buffer.from(`${head}.${body}`), key, Buffer.from(signature, 'base64url'))
+      && claims.iss === `https://${CF_TEAM}` && [].concat(claims.aud).includes(CF_AUD)
+      && claims.exp > now && !(claims.nbf > now + 60);
+  } catch (e) {
+    console.error('Access check:', e.message);
+    return false;
+  }
+}
+
+async function guard(req) {
+  const host = (req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
+  let ok;
+  if (PUBLIC_HOST && host === PUBLIC_HOST) ok = await accessOk(req.headers['cf-access-jwt-assertion']);
+  // At home: an IP address or the name of the Pi. A request that came through Cloudflare must use the public name.
+  else ok = !req.headers['cf-connecting-ip'] && (net.isIP(host.replace(/^\[|\]$/g, '')) || host === 'localhost' || host.split('.')[0] === os.hostname().toLowerCase());
+  if (!ok) throw new HttpError(403, 'This address is not permitted.');
+}
+
 async function readJson(req) {
   // A form on another site cannot send this type without a CORS check, so it cannot change the data.
   if (!/^application\/json\b/.test(req.headers['content-type'] || '')) throw new HttpError(415, 'Send JSON.');
@@ -179,6 +230,7 @@ for (const name of fs.readdirSync(PUBLIC, { recursive: true })) if (TYPES[path.e
 
 const server = http.createServer(async (req, res) => {
   try {
+    await guard(req);
     const url = new URL(req.url, 'http://local');
     const file = req.method === 'GET' && files.get(url.pathname);
     if (file) {

@@ -16,7 +16,7 @@ async function api(method, path, body) {
   let res;
   try {
     res = await fetch(path, { method, keepalive: method !== 'GET', headers: body && { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
-  } catch { throw new Error('No connection to the Pi. The change is not saved.'); }
+  } catch { throw new Error(location.protocol === 'https:' ? 'The change is not saved. Reload the page, because your sign-in can be too old.' : 'No connection to the Pi. The change is not saved.'); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'The change is not saved.');
   return data;
@@ -305,4 +305,4 @@ document.addEventListener('visibilitychange', sync);
 drawWeek();
 drawItems();
 showDay();
-load().then((ok) => { if (!ok) toast('No connection to the Pi. The timetable did not load.'); });
+load().then((ok) => { if (!ok) toast('The timetable did not load. Reload the page.'); });
