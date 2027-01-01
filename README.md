@@ -7,7 +7,7 @@ A small web app for the home. It has two parts:
 
 To swap, press "Swap dishes" and tap two dishes. They change places. To move one dish, tap it and then "Move here" in another meal. You can change the week between the two taps.
 
-The layout is made for a phone first. On a phone, the three meals fit across the screen, and the page scrolls down to today.
+The app has a light and a dark theme. It follows the setting of the device. The layout is made for a phone first. On a phone, the three meals fit across the screen, and the page scrolls down to today.
 
 The app needs only Node.js. It has no dependencies. An open page reads the data again every 10 seconds.
 
